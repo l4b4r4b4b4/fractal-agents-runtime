@@ -32,7 +32,8 @@ from server.routes.sse import (
 from server.storage import get_storage
 from graphs.registry import resolve_graph_factory
 from infra.tracing import inject_tracing
-from server.database import checkpointer as create_checkpointer, store as create_store
+from server.checkpointer_provider import create_checkpointer
+from server.database import store as create_store
 
 logger = logging.getLogger(__name__)
 
