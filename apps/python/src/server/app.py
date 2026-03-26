@@ -2,6 +2,9 @@
 
 This module provides the Robyn web server for the OAP LangGraph Tools Agent.
 It implements a LangGraph-compatible API for Open Agent Platform compatibility.
+
+The startup guard and health-data builder are extracted as module-level
+functions so they can be unit-tested without starting the Robyn server.
 """
 
 import json
@@ -37,6 +40,11 @@ from server.database import (
     initialize_database,
     is_postgres_enabled,
     shutdown_database,
+)
+from server.neo4j_checkpointer import (
+    initialize_neo4j,
+    is_neo4j_enabled,
+    shutdown_neo4j,
 )
 from server.models import HealthResponse, ServiceInfoResponse
 from server.openapi_spec import (
@@ -102,6 +110,79 @@ app = Robyn(__file__, openapi=openapi)
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Extracted helpers — testable without starting Robyn
+# ---------------------------------------------------------------------------
+
+
+def check_provider_startup(neo4j_enabled: bool) -> None:
+    """Raise if the operator requested Neo4j but initialisation failed.
+
+    This is the fail-fast guard that prevents the server from silently
+    degrading to an in-memory / None checkpointer when the operator has
+    explicitly set ``CHECKPOINTER_PROVIDER=neo4j``.
+
+    Args:
+        neo4j_enabled: The return value of ``initialize_neo4j()``.
+
+    Raises:
+        RuntimeError: When ``CHECKPOINTER_PROVIDER=neo4j`` but
+            *neo4j_enabled* is ``False``.
+    """
+    if neo4j_enabled:
+        return
+    requested_provider = os.getenv("CHECKPOINTER_PROVIDER", "").strip().lower()
+    if requested_provider == "neo4j":
+        msg = (
+            "CHECKPOINTER_PROVIDER=neo4j but Neo4j failed to initialise. "
+            "Check NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD and Neo4j "
+            "connectivity. The server cannot start with a broken "
+            "explicitly-requested checkpointer provider."
+        )
+        logger.critical(msg)
+        raise RuntimeError(msg)
+
+
+def build_health_data(
+    postgres_enabled: bool,
+    neo4j_enabled: bool,
+) -> dict[str, str]:
+    """Build the persistence portion of the ``/health`` response.
+
+    Returns a dict with ``store``, ``checkpointer``, and ``persistence``
+    keys.  In a mixed deployment the composite ``persistence`` label
+    shows both backends (e.g. ``"postgres+neo4j"``).
+
+    Args:
+        postgres_enabled: Whether Postgres is connected.
+        neo4j_enabled: Whether Neo4j is connected.
+
+    Returns:
+        Dict with ``store``, ``checkpointer``, and ``persistence`` keys.
+    """
+    store_backend = "postgres" if postgres_enabled else "in-memory"
+
+    if neo4j_enabled:
+        checkpointer_backend = "neo4j"
+    elif postgres_enabled:
+        checkpointer_backend = "postgres"
+    else:
+        checkpointer_backend = "none"
+
+    if store_backend == "in-memory" and checkpointer_backend == "none":
+        persistence = "in-memory"
+    elif store_backend == "postgres" and checkpointer_backend == "postgres":
+        persistence = "postgres"
+    else:
+        persistence = f"{store_backend}+{checkpointer_backend}"
+
+    return {
+        "store": store_backend,
+        "checkpointer": checkpointer_backend,
+        "persistence": persistence,
+    }
+
+
 @app.startup_handler
 async def on_startup() -> None:
     """Initialise Postgres persistence, Langfuse tracing, and optional agent sync."""
@@ -110,6 +191,12 @@ async def on_startup() -> None:
         logger.info("Robyn startup: Postgres persistence enabled")
     else:
         logger.info("Robyn startup: running with in-memory storage")
+
+    neo4j_enabled = await initialize_neo4j()
+    if neo4j_enabled:
+        logger.info("Robyn startup: Neo4j checkpointer enabled")
+    else:
+        check_provider_startup(neo4j_enabled)
 
     if initialize_langfuse():
         logger.info("Robyn startup: Langfuse tracing enabled")
@@ -149,6 +236,7 @@ async def on_startup() -> None:
 async def on_shutdown() -> None:
     """Reset database state and close Langfuse client gracefully."""
     shutdown_langfuse()
+    await shutdown_neo4j()
     await shutdown_database()
     logger.info("Robyn shutdown: database and tracing resources released")
 
@@ -292,10 +380,20 @@ async def health() -> dict:
 
     Returns:
         JSON response with status "ok" and persistence information.
+
+    In a mixed deployment (store on Postgres, checkpointer on Neo4j) the
+    response distinguishes the two layers::
+
+        {
+          "status": "ok",
+          "store": "postgres",
+          "checkpointer": "neo4j",
+          "persistence": "postgres+neo4j"
+        }
     """
     response = HealthResponse()
     data = response.model_dump()
-    data["persistence"] = "postgres" if is_postgres_enabled() else "in-memory"
+    data.update(build_health_data(is_postgres_enabled(), is_neo4j_enabled()))
     return data
 
 
@@ -375,7 +473,11 @@ async def info() -> dict:
             "a2a": True,  # Agent-to-Agent protocol implemented
             "mcp": True,  # MCP endpoints implemented
             "metrics": True,  # Prometheus metrics available
-            "persistence": is_postgres_enabled(),  # Postgres persistence
+            "persistence": is_postgres_enabled() or is_neo4j_enabled(),
+            "store_backend": "postgres" if is_postgres_enabled() else "in-memory",
+            "checkpointer": "neo4j"
+            if is_neo4j_enabled()
+            else ("postgres" if is_postgres_enabled() else "none"),
             "tracing": is_langfuse_enabled(),  # Langfuse tracing
         },
         # Available agent graphs
@@ -388,6 +490,8 @@ async def info() -> dict:
             ),
             "postgres_configured": config.database.is_configured,
             "postgres_connected": is_postgres_enabled(),
+            "neo4j_configured": config.neo4j.is_configured,
+            "neo4j_connected": is_neo4j_enabled(),
         },
         # Tier completion status
         "tiers": {

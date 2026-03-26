@@ -59,6 +59,8 @@ if TYPE_CHECKING:
     from langgraph.store.postgres.aio import AsyncPostgresStore
     from psycopg import AsyncConnection
 
+from server.checkpointer_provider import register_checkpointer_provider
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -205,6 +207,7 @@ async def get_connection() -> AsyncGenerator["AsyncConnection", None]:
 # ---------------------------------------------------------------------------
 
 
+@register_checkpointer_provider("postgres", default=True)
 @asynccontextmanager
 async def checkpointer() -> AsyncGenerator["AsyncPostgresSaver | None", None]:
     """Create a per-request ``AsyncPostgresSaver`` via ``from_conn_string``.

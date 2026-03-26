@@ -26,7 +26,7 @@ from robyn.responses import SSEResponse
 from graphs.registry import resolve_graph_factory
 from infra.tracing import inject_tracing
 from server.auth import AuthUser, AuthenticationError, require_user
-from server.database import checkpointer as create_checkpointer
+from server.checkpointer_provider import create_checkpointer
 from server.database import store as create_store
 from server.models import RunCreate
 from server.routes.helpers import error_response, json_response, parse_json_body
