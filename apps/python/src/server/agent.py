@@ -199,8 +199,10 @@ async def execute_agent_run(
         print(text)
     """
     # Import inside function to avoid circular imports at module level.
+    from server.checkpointer_provider import (
+        create_checkpointer,
+    )
     from server.database import (
-        checkpointer as create_checkpointer,
         store as create_store,
     )
     from server.storage import get_storage

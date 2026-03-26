@@ -78,6 +78,62 @@ class LLMConfig:
 
 
 @dataclass
+class Neo4jConfig:
+    """Neo4j configuration for the Neo4j checkpointer provider.
+
+    Attributes:
+        uri: Neo4j bolt connection URI (``NEO4J_URI`` env var).
+            Empty string means Neo4j is not configured.
+        username: Authentication username (``NEO4J_USERNAME`` env var).
+            Defaults to ``"neo4j"``.
+        password: Authentication password (``NEO4J_PASSWORD`` env var).
+            Empty string means no password — connection will likely fail
+            unless Neo4j auth is disabled.
+
+    Example::
+
+        >>> config = Neo4jConfig.from_env()
+        >>> config.is_configured
+        True  # if NEO4J_URI is set
+        >>> config.auth
+        ('neo4j', 'password')
+    """
+
+    uri: str = ""
+    username: str = "neo4j"
+    password: str = ""
+
+    @classmethod
+    def from_env(cls) -> "Neo4jConfig":
+        """Load Neo4j configuration from environment variables.
+
+        Environment variables:
+            NEO4J_URI: Neo4j bolt connection URI
+                (e.g. ``bolt://localhost:7687``)
+            NEO4J_USERNAME: Authentication username (default: ``"neo4j"``)
+            NEO4J_PASSWORD: Authentication password (required if URI is set)
+
+        Returns:
+            Neo4jConfig populated from the environment.
+        """
+        return cls(
+            uri=os.getenv("NEO4J_URI", ""),
+            username=os.getenv("NEO4J_USERNAME", "neo4j"),
+            password=os.getenv("NEO4J_PASSWORD", ""),
+        )
+
+    @property
+    def is_configured(self) -> bool:
+        """Check if a Neo4j connection URI has been provided."""
+        return bool(self.uri)
+
+    @property
+    def auth(self) -> tuple[str, str]:
+        """Return the ``(username, password)`` tuple for Neo4j driver auth."""
+        return (self.username, self.password)
+
+
+@dataclass
 class DatabaseConfig:
     """Database configuration for Postgres persistence.
 
@@ -134,6 +190,7 @@ class Config:
     supabase: SupabaseConfig
     llm: LLMConfig
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
+    neo4j: Neo4jConfig = field(default_factory=Neo4jConfig)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -143,6 +200,7 @@ class Config:
             supabase=SupabaseConfig.from_env(),
             llm=LLMConfig.from_env(),
             database=DatabaseConfig.from_env(),
+            neo4j=Neo4jConfig.from_env(),
         )
 
 
