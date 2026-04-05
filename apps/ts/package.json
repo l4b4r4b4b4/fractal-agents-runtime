@@ -24,9 +24,11 @@
     "@langchain/openai": "^1.2.7",
     "@langfuse/core": "^4.6.1",
     "@langfuse/langchain": "^4.6.1",
+    "@luke_skywalker88/langgraph-checkpoint-neo4j": "^0.0.1",
     "@supabase/supabase-js": "^2.95.3",
     "cron-parser": "^5.5.0",
     "langchain": "^1.2.24",
+    "neo4j-driver": "^5.28.0",
     "zod": "^4.3.6"
   }
 }
